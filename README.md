@@ -1,6 +1,12 @@
 # Amen Allah Ayari — Cybersecurity Portfolio
 
-Static HTML and CSS. No build step or external dependencies. The repository contains only public portfolio content. The embedded Arduino video uses the original recording with web compression; the portrait file is unmodified.
+Interactive Security Lab is a static GitHub Pages portfolio. The original portrait, Arduino recording, Aegis screenshot and certificate live in `assets/`. TutorFlow previews use cropped areas of the original dashboard. The Arduino simulator runs locally with a new four-digit PIN on each restart.
+
+## Build and verify
+
+Run `npm ci` and `npm run build`. The build bundles the JavaScript in `src/`, copies local fonts to `static/`, and assembles a standalone site in `dist/`. The checked-in bundles also support the existing GitHub Pages branch-root deployment.
+
+Run `npm test` after building. The browser checks launch Microsoft Edge via Playwright, serve the production build under `/portfolio/`, and exercise the simulations, navigation, media, responsive widths and graphics fallbacks.
 
 ## Preview locally
 
