@@ -30,7 +30,10 @@ const parts = {
 const pickPart = choices(
   $("#parts"),
   Object.keys(parts),
-  (key) => ($("#part-info").textContent = parts[key]),
+  (key) => {
+    $("#part-info").textContent = parts[key];
+    $("#hardware").dataset.part = key;
+  },
 );
 let pin, entry, attempts, alarm, until, timer, granted;
 const lcd = (msg) => ($("#lcd").textContent = msg);
@@ -44,15 +47,19 @@ function reset() {
   alarm = false;
   until = 0;
   granted = false;
+  $("#hardware").dataset.state = "idle";
   lcd("Enter four digits");
 }
 function clock() {
   const remain = Math.ceil((until - Date.now()) / 1000);
-  if (remain > 0) lcd("LOCKED · " + remain + " s");
-  else {
+  if (remain > 0) {
+    $("#hardware").dataset.state = "locked";
+    lcd("LOCKED · " + remain + " s");
+  } else {
     until = 0;
     attempts = 0;
     clearInterval(timer);
+    $("#hardware").dataset.state = "idle";
     lcd("Unlocked · Enter four digits");
   }
 }
@@ -79,6 +86,7 @@ function key(k) {
   }
   if (entry === pin) {
     granted = true;
+    $("#hardware").dataset.state = "granted";
     lcd("ACCESS GRANTED · Restart to replay");
     return;
   }
@@ -134,6 +142,7 @@ $("#keypad").addEventListener("keydown", (e) => {
 $("#tamper").onclick = () => {
   clearInterval(timer);
   alarm = true;
+  $("#hardware").dataset.state = "alarm";
   lcd("TAMPER ALARM · Restart required");
 };
 $("#restart").onclick = reset;
@@ -141,11 +150,19 @@ reset();
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 let traceToken = 0;
 const stages = [...document.querySelectorAll(".flow li")];
+function activateStage(stage) {
+  stages.forEach(s=>s.classList.toggle("current",s===stage));
+  const rail=stage.parentElement;
+  if(rail.scrollWidth>rail.clientWidth){
+    const offset=stage.getBoundingClientRect().left-rail.getBoundingClientRect().left;
+    rail.scrollTo({left:rail.scrollLeft+offset,behavior:reduced.matches?"instant":"smooth"});
+  }
+}
 $("#trace").onclick = async () => {
   const token = ++traceToken;
   for (const [i, stage] of stages.entries()) {
     if (token !== traceToken) return;
-    stages.forEach((s) => s.classList.toggle("current", s === stage));
+    activateStage(stage);
     $("#trace-status").textContent =
       i + 1 + " / 4 · " + stage.querySelector("strong").textContent;
     await new Promise((resolve) =>
@@ -268,44 +285,20 @@ const relatedWork = {
   journey: "Learning by testing",
   work: "Selected projects",
 };
-const points = [
-    [20, 19],
-    [72, 13],
-    [52, 48],
-    [20, 78],
-    [78, 82],
-    [82, 49],
-  ],
-  nodes = $("#nodes");
-nodes.innerHTML =
-  '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
-  [
-    [0, 2],
-    [0, 3],
-    [0, 1],
-    [1, 2],
-    [1, 5],
-    [2, 3],
-    [2, 4],
-    [2, 5],
-    [3, 4],
-    [4, 5],
-  ]
-    .map(
-      ([a, b]) =>
-        '<line x1="' +
-        points[a][0] +
-        '" y1="' +
-        points[a][1] +
-        '" x2="' +
-        points[b][0] +
-        '" y2="' +
-        points[b][1] +
-        '" stroke="#41585b" vector-effect="non-scaling-stroke"/>',
-    )
-    .join("") +
-  "</svg>";
-choices(nodes, Object.keys(skills), (key) => {
+const points=[[23,19],[71,12],[84,49],[71,85],[26,84],[15,51]];
+const nodes=$("#nodes");
+const paths=[[0,1],[1,2],[2,3],[3,4],[4,5],[5,0],[0,2],[2,4],[1,5]];
+nodes.innerHTML='<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">'+paths.map(([a,b])=>{
+ const [x,y]=points[a], [xx,yy]=points[b];
+ return `<path data-ends="${a} ${b}" d="M${x} ${y} Q50 50 ${xx} ${yy}" fill="none" vector-effect="non-scaling-stroke"/>`;
+}).join('')+'</svg>';
+const pickDiscipline=choices(nodes, Object.keys(skills), (key) => {
+  const i=Object.keys(skills).indexOf(key);
+  const lensEl=$("#atlas-lens");
+  lensEl.dataset.mode=String(i%3);
+  lensEl.dataset.aimX=((points[i][0]-50)/50).toFixed(2);
+  lensEl.dataset.aimY=((points[i][1]-50)/50).toFixed(2);
+  nodes.querySelectorAll("path").forEach(path=>path.classList.toggle("linked",path.dataset.ends.split(" ").includes(String(i))));
   const detail = $("#skill-detail");
   detail.innerHTML =
     "<h4>" +
@@ -332,7 +325,7 @@ const sections = {
   aegis: "Aegis OS",
   tutor: "TutorFlow",
   lab: "Security lab",
-  skills: "Skills constellation",
+  skills: "Systems atlas",
   journey: "Professional journey",
   certifications: "Credentials",
   about: "About",
@@ -406,26 +399,41 @@ for (const a of document.querySelectorAll(".mast nav a")) {
     { rootMargin: "-10% 0px -45%" },
   ).observe(el);
 }
-function sceneWhenVisible(host, select) {
-  const obs = new IntersectionObserver(async (entries) => {
-    if (!entries[0].isIntersecting) return;
-    obs.disconnect();
-    if (reduced.matches) {
-      if (select) host.hidden = true;
-      return;
-    }
-    try {
-      const { mount } = await import("./scenes.js");
-      mount(host, select);
-    } catch {
-      if (select) host.hidden = true;
-    }
-  });
-  obs.observe(host);
+const lenses=[
+  {name:"Systems",category:"Programming",hint:"Follow the software connections"},
+  {name:"Security",category:"Cybersecurity",hint:"Explore authentication and binary analysis"},
+  {name:"AI",category:"Local AI",hint:"Inspect the local inference path"}
+];
+const lensLink=document.createElement("a");lensLink.href="#skills";lensLink.className="lens-path";
+$("#lens-name").replaceWith(lensLink);lensLink.id="lens-name";
+choices($("#lenses"),lenses.map(l=>l.name),name=>{
+  const index=lenses.findIndex(l=>l.name===name),lens=lenses[index];
+  $("#sculpture").dataset.mode=index;
+  lensLink.textContent=lens.category+" atlas";lensLink.title=lens.hint;
+  lensLink.onclick=()=>pickDiscipline(lens.category);
+});
+const lightweight=matchMedia("(max-width: 700px), (prefers-reduced-motion: reduce)");
+let loading=false;
+async function startScenes(){
+ if(loading||lightweight.matches||navigator.connection?.saveData)return;
+ loading=true;
+ try{const {mountObservatory}=await import("./scenes.js");mountObservatory(pickPart)}catch{document.documentElement.classList.add("static-optics")}
 }
-sceneWhenVisible($("#sculpture"));
-sceneWhenVisible($("#hardware"), pickPart);
-if (!reduced.matches) import("./motion.js");
+const nearScene=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))startScenes()});
+["#sculpture","#hardware","#atlas-lens"].forEach(id=>nearScene.observe($(id)));
+lightweight.addEventListener("change",startScenes);
+if(!reduced.matches)import("./motion.js");
+const scrollFill=$("#scroll-fill");
+if(scrollFill){
+  let scrollQueued=false;
+  const syncScroll=()=>{
+    scrollQueued=false;
+    const max=document.documentElement.scrollHeight-innerHeight;
+    scrollFill.style.width=(max>0?Math.min(100,Math.max(0,(scrollY/max)*100)):0).toFixed(2)+"%";
+  };
+  addEventListener("scroll",()=>{if(!scrollQueued){scrollQueued=true;requestAnimationFrame(syncScroll)}},{passive:true});
+  syncScroll();
+}
 const scope = document.querySelector(".scope");
 if (!reduced.matches)
   scope.addEventListener("pointermove", (e) => {
@@ -446,7 +454,7 @@ stages.forEach((stage, i) => {
   title.replaceChildren(b);
   b.onclick = () => {
     traceToken++;
-    stages.forEach((s) => s.classList.toggle("current", s === stage));
+    activateStage(stage);
     $("#trace-status").textContent =
       i + 1 + " / 4 · " + stage.querySelector("p").textContent;
   };

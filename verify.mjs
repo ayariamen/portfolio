@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { chromium, firefox } from "playwright";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -33,13 +33,16 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const url = "http://127.0.0.1:" + server.address().port + "/portfolio/";
-let browser;
-try {
-  browser = await chromium.launch({
-    channel: "msedge",
-    headless: true,
-    args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
-  });
+const launches = {
+  chrome: () =>
+    chromium.launch({
+      channel: "chrome",
+      args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
+    }),
+  firefox: () => firefox.launch(),
+};
+
+async function verify(browser, name) {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
@@ -52,15 +55,59 @@ try {
   const q = (s) => page.locator(s),
     click = (s) => q(s).click(),
     value = (s) => q(s).innerText();
-  await q("#sculpture canvas").waitFor();
-  await q("#sculpture").focus();
-  await page.keyboard.press("ArrowLeft");
-  await q("#hardware").scrollIntoViewIfNeeded();
-  await q("#hardware canvas").waitFor();
-  await q("#hardware canvas").click({ position: { x: 142, y: 99 } });
+  const supportsWebGL = await page.evaluate(() => {
+    const gl = document
+      .createElement("canvas")
+      .getContext("webgl2", { alpha: true, antialias: true });
+    if (!gl) return false;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  });
+  if (supportsWebGL) {
+    await q("#sculpture canvas").waitFor();
+    const canvas = await q("#sculpture canvas").elementHandle();
+    await q("#sculpture").focus();
+    await page.keyboard.press("ArrowLeft");
+    await q("#hardware").scrollIntoViewIfNeeded();
+    await q("#hardware canvas").waitFor();
+    assert.ok(
+      await q("#hardware canvas").evaluate((el, hero) => el === hero, canvas),
+    );
+    await q("#hardware canvas").click({ position: { x: 142, y: 99 } });
+    await q("#atlas-lens").scrollIntoViewIfNeeded();
+    await q("#atlas-lens canvas").waitFor();
+    assert.ok(
+      await q("#atlas-lens canvas").evaluate((el, hero) => el === hero, canvas),
+    );
+    await canvas.dispose();
+  } else {
+    assert.ok(await q("#sculpture .model-fallback").isVisible());
+  }
   for (const b of await q("#parts button").all()) {
     await b.click();
     assert.equal(await b.getAttribute("aria-pressed"), "true");
+  }
+  for (const [lens, category] of [
+    ["Systems", "Programming"],
+    ["Security", "Cybersecurity"],
+    ["AI", "Local AI"],
+  ]) {
+    await q("#lenses").getByRole("button", { name: lens, exact: true }).click();
+    assert.match(await value("#lens-name"), new RegExp(category));
+    await click("#lens-name");
+    assert.equal(new URL(page.url()).hash, "#skills");
+    assert.equal(
+      await q("#nodes")
+        .getByRole("button", { name: category, exact: true })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+  }
+  for (const details of await q(".project-notes").all()) {
+    await details.locator("summary").click();
+    assert.equal(await details.evaluate((el) => el.open), true);
+    assert.ok(await details.locator("p").isVisible());
+    await details.locator("summary").click();
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
@@ -89,6 +136,7 @@ try {
   assert.match(await value("#lcd"), /COLD 4/);
   await press("0000#");
   assert.match(await value("#lcd"), /LOCKED/);
+  assert.equal(await q("#hardware").getAttribute("data-state"), "locked");
   await press("1");
   assert.match(await value("#lcd"), /LOCKED/);
   await page.waitForFunction(
@@ -98,11 +146,14 @@ try {
   );
   await press("1123#");
   assert.match(await value("#lcd"), /GRANTED/);
+  assert.equal(await q("#hardware").getAttribute("data-state"), "granted");
   await click("#tamper");
   await press("1");
   assert.match(await value("#lcd"), /TAMPER/);
+  assert.equal(await q("#hardware").getAttribute("data-state"), "alarm");
   await click("#restart");
   assert.match(await value("#lcd"), /Enter four/);
+  assert.equal(await q("#hardware").getAttribute("data-state"), "idle");
   await click("#trace");
   await page.waitForFunction(() =>
     document.querySelector("#trace-status").textContent.startsWith("4 / 4"),
@@ -196,7 +247,7 @@ try {
       "Horizontal overflow at " + width,
     );
     assert.equal(await q("#sculpture canvas").count(), 0);
-    assert.ok(await q(".model-fallback").isVisible());
+    assert.ok(await q("#sculpture .model-fallback").isVisible());
     if (width === 390 && process.env.PORTFOLIO_SCREENSHOT)
       await page.screenshot({ path: process.env.PORTFOLIO_SCREENSHOT });
   }
@@ -209,13 +260,69 @@ try {
   });
   await page.reload();
   await q("#keypad button").first().waitFor();
-  await page.waitForTimeout(500);
-  assert.ok(await q(".model-fallback").isVisible());
+  await page.waitForFunction(() => document.readyState === "complete");
+  assert.ok(await q("#sculpture .model-fallback").isVisible());
   assert.deepEqual(errors, []);
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    deviceScaleFactor: 2,
+    reducedMotion: "no-preference",
+  });
+  try {
+    await phone.goto(url);
+    await phone.waitForFunction(
+      () => document.querySelector("#sculpture img")?.naturalWidth > 0,
+    );
+    assert.ok(await phone.locator("#sculpture .model-fallback").isVisible());
+    assert.equal(await phone.locator("#sculpture canvas").count(), 0);
+    assert.ok(
+      await phone.evaluate(
+        () =>
+          !performance
+            .getEntriesByType("resource")
+            .some((r) => r.name.includes("chunk-scenes")),
+      ),
+    );
+    await phone.locator("#commands").tap();
+    await phone.locator("#filter").fill("TutorFlow");
+    await phone.locator("#destinations a:visible").first().tap();
+    assert.equal(new URL(phone.url()).hash, "#tutor");
+    await phone.locator("#tutor-modes button").last().tap();
+    await phone.waitForFunction(
+      () => document.querySelector("#tutor-view img")?.naturalWidth > 0,
+    );
+    assert.ok(
+      await phone.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  } finally {
+    await phone.close();
+  }
   console.log(
-    "Passed production interaction, responsive layout, media and fallback checks.",
+    name,
+    browser.version(),
+    "passed production interactions, responsive layouts, video and graphics fallbacks.",
+    supportsWebGL
+      ? "Shared WebGL canvas verified."
+      : "Native WebGL unavailable in this headless browser.",
   );
+}
+
+try {
+  const names = process.env.PORTFOLIO_BROWSER
+    ? [process.env.PORTFOLIO_BROWSER]
+    : Object.keys(launches);
+  for (const name of names) {
+    assert.ok(Object.hasOwn(launches, name), "Choose chrome or firefox.");
+    const browser = await launches[name]();
+    try {
+      await verify(browser, name);
+    } finally {
+      await browser.close();
+    }
+  }
 } finally {
-  await browser?.close();
   server.close();
 }
