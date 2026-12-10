@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://ayariamen.github.io/portfolio/sitemap.xml
